@@ -212,7 +212,7 @@ public struct APIKeyConnection: Codable, Equatable, Sendable {
 /// Ready-made API key connections. Every preset speaks a wire format the app already implements, so it needs no
 /// per-provider client: the preset fills in the server and API, and the viewer only supplies the key.
 public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiable {
-    case openAI, deepSeek, claude, kimi, qwen, glm, openRouter, custom
+    case openAI, deepSeek, claude, kimi, qwen, glm, openRouter, aimlAPI, custom
 
     public var id: String { rawValue }
 
@@ -226,6 +226,7 @@ public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiabl
         case .qwen: return APIKeyConnection(baseURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1")!, wire: .chatCompletions)
         case .glm: return APIKeyConnection(baseURL: URL(string: "https://open.bigmodel.cn/api/paas/v4")!, wire: .chatCompletions)
         case .openRouter: return APIKeyConnection(baseURL: URL(string: "https://openrouter.ai/api/v1")!, wire: .chatCompletions)
+        case .aimlAPI: return APIKeyConnection(baseURL: URL(string: "https://api.aimlapi.com/v1")!, wire: .chatCompletions)
         case .custom: return nil
         }
     }
@@ -235,7 +236,7 @@ public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiabl
         switch self {
         case .claude: return "sk-ant-…"
         case .openRouter: return "sk-or-…"
-        case .qwen, .glm: return "…"
+        case .qwen, .glm, .aimlAPI: return "…"
         default: return "sk-…"
         }
     }
@@ -244,10 +245,12 @@ public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiabl
 public extension APIKeyProvider {
     /// What Automatic takes on the preset's server when the server lists it, ahead of the list's first model. DashScope
     /// lists other makers' models first (`MiniMax/…`) and refuses them on its compatible endpoint, so Automatic sent every
-    /// message to a model that answered 400 (#6498).
+    /// message to a model that answered 400 (#6498). AI/ML API lists every maker's models, image and video ones included,
+    /// in no useful order, so Automatic takes a small model that streams and calls tools.
     var automaticModels: [String] {
         switch self {
         case .qwen: return ["qwen-plus", "qwen-max", "qwen-turbo"]
+        case .aimlAPI: return ["openai/gpt-4.1-mini", "openai/gpt-4o-mini", "deepseek/deepseek-chat"]
         default: return []
         }
     }

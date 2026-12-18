@@ -200,6 +200,16 @@ private let history: [AgentMessage] = [
         #expect(AgentHTTP.parseModels(chatGPT) == [AgentModelInfo(id: "gpt-6.2-sol", name: "GPT-6.2 Sol"), AgentModelInfo(id: "gpt-6.1-mini", name: "GPT-6.1 mini")])
         let openAI: JSONValue = ["object": "list", "data": [["id": "text-embedding-3-small"], ["id": "o4-mini"], ["id": "gpt-4.1"], ["id": "gpt-5"], ["id": "whisper-1"]]]
         #expect(AgentHTTP.parseModels(openAI).map(\.id) == ["gpt-5", "gpt-4.1", "o4-mini"])
+        // AI/ML API: one entry per model and API it speaks; only the Chat Completions ones are offered, each once.
+        let typed: JSONValue = ["object": "list", "data": [
+            ["id": "flux/schnell", "type": "image"], ["id": "deepseek/deepseek-chat", "type": "openai/chat-completions"],
+            ["id": "deepseek/deepseek-chat", "type": "anthropic/messages"], ["id": "kling-video/v2", "type": "video"],
+            ["id": "openai/gpt-4.1-mini", "type": "openai/chat-completions"], ["id": "openai/gpt-4.1-mini", "type": "openai/responses"],
+        ]]
+        #expect(AgentHTTP.parseModels(typed).map(\.id) == ["deepseek/deepseek-chat", "openai/gpt-4.1-mini"])
+        // Anthropic's own list says `type: model`: nothing is filtered by it.
+        let anthropic: JSONValue = ["data": [["id": "claude-sonnet-5", "type": "model"], ["id": "claude-haiku-5", "type": "model"]]]
+        #expect(AgentHTTP.parseModels(anthropic).map(\.id) == ["claude-sonnet-5", "claude-haiku-5"])
     }
 }
 
@@ -407,7 +417,7 @@ private let history: [AgentMessage] = [
     }
 
     @Test func providerPresets() throws {
-        #expect(APIKeyProvider.allCases.count == 8)
+        #expect(APIKeyProvider.allCases.count == 9)
         #expect(APIKeyProvider.openAI.connection == .openAI)
         #expect(APIKeyProvider.custom.connection == nil)
         let expected: [APIKeyProvider: (String, APIKeyConnection.Wire)] = [
@@ -417,6 +427,7 @@ private let history: [AgentMessage] = [
             .qwen: ("https://dashscope.aliyuncs.com/compatible-mode/v1", .chatCompletions),
             .glm: ("https://open.bigmodel.cn/api/paas/v4", .chatCompletions),
             .openRouter: ("https://openrouter.ai/api/v1", .chatCompletions),
+            .aimlAPI: ("https://api.aimlapi.com/v1", .chatCompletions),
         ]
         for (provider, endpoint) in expected {
             let connection = try #require(provider.connection, "\(provider) has no preset")
@@ -430,6 +441,39 @@ private let history: [AgentMessage] = [
         #expect(edited.provider == .custom)
         #expect(APIKeyProvider.claude.keyPlaceholder == "sk-ant-…")
         #expect(APIKeyProvider.openRouter.keyPlaceholder == "sk-or-…")
+        #expect(APIKeyProvider.aimlAPI.keyPlaceholder == "…")
+        #expect(APIKeyProvider.allCases.last == .custom)
+    }
+
+    /// The AI/ML API key is kept for its exact server: another preset, a look-alike host or a hand-edited path never gets it.
+    @Test func aimlAPIKeyStaysOnItsServer() throws {
+        let secrets = MemoryAgentSecrets()
+        let aimlAPI = try #require(APIKeyProvider.aimlAPI.connection)
+        secrets.setAPIKey("aiml-test-key", for: aimlAPI.baseURL)
+        #expect(secrets.apiKey(for: URL(string: "https://api.aimlapi.com/v1")!) == "aiml-test-key")
+        for other in ["https://openrouter.ai/api/v1", "https://api.aimlapi.com.example.test/v1", "https://aimlapi.com/v1",
+                      "http://api.aimlapi.com/v1", "https://api.aimlapi.com/v2", "https://evil.test/api.aimlapi.com/v1"] {
+            #expect(secrets.apiKey(for: URL(string: other)!) == nil, "\(other) got the key")
+        }
+        #expect(try AgentClients.make(.apiKey(aimlAPI), secrets: secrets) is ChatCompletionsClient)
+    }
+
+    /// The preset's request goes to its own host with the viewer's key and nowhere else.
+    @Test func aimlAPIRequestCarriesTheKeyToItsHost() async throws {
+        let host = "api.aimlapi.com"
+        let seen = AgentLocked<URLRequest?>(nil)
+        AgentStubProtocol.register(host) { request, _ in
+            seen.set(request)
+            return .init(text: #"{"data":[{"id":"openai/gpt-4.1-mini","type":"openai/chat-completions"},{"id":"flux/schnell","type":"image"}]}"#)
+        }
+        let base = try #require(APIKeyProvider.aimlAPI.connection).baseURL
+        let client = ChatCompletionsClient(baseURL: base, session: AgentStubProtocol.session()) { "aiml-test-key" }
+        let models = try await client.models()
+        #expect(models.map(\.id) == ["openai/gpt-4.1-mini"])
+        let request = try #require(seen.get())
+        #expect(request.url?.absoluteString == "https://api.aimlapi.com/v1/models")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer aiml-test-key")
+        #expect(AgentConnection.apiKey(try #require(APIKeyProvider.aimlAPI.connection)).automaticModel(from: models) == "openai/gpt-4.1-mini")
     }
 
     @Test func keychainRoundTrip() {
@@ -469,4 +513,10 @@ private extension Array {
     let custom = AgentConnection.apiKey(APIKeyConnection(baseURL: URL(string: "https://llm.example/v1")!, wire: .chatCompletions))
     #expect(custom.automaticModel(from: listed) == "MiniMax/MiniMax-M4")
     #expect(AgentConnection.apiKey(.openAI).automaticModel(from: []) == nil)
+    // AI/ML API lists other makers' and non-chat models first; Automatic takes a small chat model with tools.
+    let catalog = [AgentModelInfo(id: "aimlapi/nemochonk-nano-95b-a7b-uncensored", name: "aimlapi/nemochonk-nano-95b-a7b-uncensored"),
+                   AgentModelInfo(id: "deepseek/deepseek-chat", name: "deepseek/deepseek-chat"), AgentModelInfo(id: "openai/gpt-4.1-mini", name: "openai/gpt-4.1-mini")]
+    let aimlAPI = AgentConnection.apiKey(try #require(APIKeyProvider.aimlAPI.connection))
+    #expect(aimlAPI.automaticModel(from: catalog) == "openai/gpt-4.1-mini")
+    #expect(aimlAPI.automaticModel(from: Array(catalog.prefix(2))) == "deepseek/deepseek-chat")
 }

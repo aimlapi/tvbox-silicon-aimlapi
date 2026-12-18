@@ -180,9 +180,12 @@ enum AgentHTTP {
                 return AgentModelInfo(id: slug, name: entry["display_name"]?.string ?? slug)
             }
         }
+        // Servers that say which API each entry speaks (AI/ML API: `type`, one entry per model and API) keep the chat ones.
+        let chatType = "openai/chat-completions"
+        let typed = entries.contains { $0["type"]?.string == chatType } ? entries.filter { $0["type"]?.string == chatType } : entries
         // Models that can't chat, by the names OpenAI and the usual compatible servers give them.
         let other = ["embed", "tts", "whisper", "dall-e", "davinci", "babbage", "moderation", "image", "audio", "realtime", "transcribe", "search-api", "sora", "rerank"]
-        let ids = entries.compactMap { $0["id"]?.string }.filter { id in !other.contains { id.lowercased().contains($0) } }
+        let ids = typed.compactMap { $0["id"]?.string }.filter { id in !other.contains { id.lowercased().contains($0) } }
         var seen = Set<String>()
         let unique = ids.filter { seen.insert($0).inserted }
         let ranked = unique.filter { $0.hasPrefix("gpt-") }.sorted { $0.localizedStandardCompare($1) == .orderedDescending }
